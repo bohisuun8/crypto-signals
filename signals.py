@@ -1,48 +1,58 @@
-import os, requests, ccxt, pandas as pd
+import os
+import ccxt
+import requests
 
-BINANCE = ccxt.binance()
-PAIRS = ["BTC/USDT", "ETH/USDT", "SOL/USDT", "XRP/USDT", "TRX/USDT", "DOGE/USDT"]
-TIMEFRAME = "2h"
 TOKEN = os.environ["TG_TOKEN"]
-CHAT_ID = os.environ["CHAT_ID"]
+CHAT = os.environ["CHAT_ID"]
 
-def ema(s, n): return s.ewm(span=n, adjust=False).mean()
+SYMBOLS = ["BTC/USDT", "ETH/USDT", "SOL/USDT", "XRP/USDT", "TRX/USDT", "DOGE/USDT"]
 
-def rsi(close, n=14):
-    d = close.diff()
-    up = d.clip(lower=0).rolling(n).mean()
-    dn = (-d.clip(upper=0)).rolling(n).mean()
-    return 100 - 100 / (1 + up / dn)
+def rsi(closes, period=14):
+    if len(closes) < period + 1:
+        return 0.0
+    gains, losses = [], []
+    for i in range(1, len(closes)):
+        d = closes[i] - closes[i - 1]
+        gains.append(max(d, 0))
+        losses.append(max(-d, 0))
+    avg_g = sum(gains[:period]) / period
+    avg_l = sum(losses[:period]) / period
+    for i in range(period, len(gains)):
+        avg_g = (avg_g * (period - 1) + gains[i]) / period
+        avg_l = (avg_l * (period - 1) + losses[i]) / period
+    if avg_l == 0:
+        return 100.0
+    return 100 - 100 / (1 + avg_g / avg_l)
 
-def atr(df, n=14):
-    hl = df.high - df.low
-    hc = abs(df.high - df.close.shift())
-    lc = abs(df.low - df.close.shift())
-    return pd.concat([hl, hc, lc], axis=1).max(axis=1).rolling(n).mean()
+ex = ccxt.bybit({"enableRateLimit": True})
 
-def analyze(pair):
-    ohlcv = BINANCE.fetch_ohlcv(pair, TIMEFRAME, limit=300)
-    df = pd.DataFrame(ohlcv, columns=["t","open","high","low","close","vol"])
-    price = df.close.iloc[-1]
-    e9 = ema(df.close, 9).iloc[-1]
-    e21 = ema(df.close, 21).iloc[-1]
-    e50 = ema(df.close, 50).iloc[-1]
-    r = rsi(df.close).iloc[-1]
-    a = atr(df).iloc[-1]
+lines = []
+for s in SYMBOLS:
+    try:
+        o = ex.fetch_ohlcv(s, "1h", limit=30)
+        closes = [c[4] for c in o]
+        price = closes[-1]
+        ma7 = sum(closes[-7:]) / 7
+        ma25 = sum(closes[-25:]) / 25
+        r = rsi(closes)
+        if price > ma7 > ma25:
+            sig = "🟢 BUY"
+        elif price < ma7 < ma25:
+            sig = "🔴 SELL"
+        else:
+            sig = "⚪️ HOLD"
+        lines.append(f"{s} = {price:.6g} | RSI {r:.0f} | MA7 {ma7:.6g} | MA25 {ma25:.6g} | {sig}")
+    except Exception as e:
+        lines.append(f"{s}: xato — {e}")
 
-    if price > e50 and e9 > e21 and r < 65:
-        sig = "LONG"
-        sl, tp = price - 1.5*a, price + 3*a
-    elif price < e50 and e9 < e21 and r > 35:
-        sig = "SHORT"
-        sl, tp = price + 1.5*a, price - 3*a
-    else:
-        return f"{pair} | {TIMEFRAME}\nNarx: {price:.5f} | RSI: {r:.1f}\nSIGNAL: NEYTRAL — kutish"
-
-    return (f"{pair} | {TIMEFRAME}\nNarx: {price:.5f} | RSI: {r:.1f}\n"
-            f"SIGNAL: {sig}\nKirish: {price:.5f}\nSL: {sl:.5f} | TP: {tp:.5f}")
-
-msg = "\n\n".join(analyze(p) for p in PAIRS)
-requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-              json={"chat_id": CHAT_ID, "text": msg})
-print("OK")
+text = "📊 Crypto Signals (1h)\n\n" + "\n".join(lines)
+try:
+    resp = requests.post(
+        f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+        data={"chat_id": CHAT, "text": text},
+        timeout=30,
+    )
+    print("Telegram:", resp.status_code)
+except Exception as e:
+    print("Telegram xato:", e)
+print(text)
