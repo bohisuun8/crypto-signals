@@ -24,12 +24,21 @@ def rsi(closes, period=14):
         return 100.0
     return 100 - 100 / (1 + avg_g / avg_l)
 
-ex = ccxt.bybit({"enableRateLimit": True})
+def get_ohlcv(symbol):
+    for name in ["kraken", "kucoin", "mexc"]:
+        try:
+            ex = getattr(ccxt, name)({"enableRateLimit": True})
+            o = ex.fetch_ohlcv(symbol, "1h", limit=30)
+            if len(o) >= 20:
+                return o
+        except Exception as e:
+            print(name, symbol, "ishlamadi:", e)
+    return None
 
 lines = []
 for s in SYMBOLS:
-    try:
-        o = ex.fetch_ohlcv(s, "1h", limit=30)
+    o = get_ohlcv(s)
+    if o:
         closes = [c[4] for c in o]
         price = closes[-1]
         ma7 = sum(closes[-7:]) / 7
@@ -42,8 +51,8 @@ for s in SYMBOLS:
         else:
             sig = "⚪️ HOLD"
         lines.append(f"{s} = {price:.6g} | RSI {r:.0f} | MA7 {ma7:.6g} | MA25 {ma25:.6g} | {sig}")
-    except Exception as e:
-        lines.append(f"{s}: xato — {e}")
+    else:
+        lines.append(f"{s}: маълумот олинмади")
 
 text = "📊 Crypto Signals (1h)\n\n" + "\n".join(lines)
 try:
